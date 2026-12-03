@@ -4042,6 +4042,42 @@ class StatForm extends preact.Component<{
 		const useCappedEVs = !editor.isLetsGo && editor.gen >= 3 && !editor.usesStatPoints;
 		return editor.usesStatPoints ? 66 : useCappedEVs ? 510 : Infinity;
 	}
+	/**
+	 * Applies an item/ability stat multiplier using the same integer math as
+	 * the sim (`Battle#modify` in sim/battle.ts), so the displayed number
+	 * matches what the stat will actually be in battle.
+	 */
+	static boostStat(value: number, numerator: number, denominator = 1) {
+		const modifier = Math.trunc(numerator * 4096 / denominator);
+		return Math.trunc((Math.trunc(value * modifier) + 2047) / 4096);
+	}
+	/**
+	 * Returns the boosted value of `statID` for sets holding Choice Band/
+	 * Specs/Scarf or Booster Energy, or null if this item doesn't boost
+	 * this particular stat (e.g. Booster Energy without Protosynthesis/
+	 * Quark Drive, or any other stat on a Choice-locked set).
+	 */
+	static getItemBoost(
+		itemID: ID, abilityID: ID, statID: StatName, stats: { [statID in StatName]?: number }
+	): number | null {
+		if (itemID === 'choiceband') return statID === 'atk' ? this.boostStat(stats.atk!, 1.5) : null;
+		if (itemID === 'choicespecs') return statID === 'spa' ? this.boostStat(stats.spa!, 1.5) : null;
+		if (itemID === 'choicescarf') return statID === 'spe' ? this.boostStat(stats.spe!, 1.5) : null;
+		if (itemID === 'boosterenergy') {
+			if (abilityID !== 'protosynthesis' && abilityID !== 'quarkdrive') return null;
+			let bestStat: StatName = 'atk';
+			let bestValue = 0;
+			for (const id of ['atk', 'def', 'spa', 'spd', 'spe'] as StatName[]) {
+				if ((stats[id] || 0) > bestValue) {
+					bestStat = id;
+					bestValue = stats[id]!;
+				}
+			}
+			if (statID !== bestStat) return null;
+			return statID === 'spe' ? this.boostStat(bestValue, 1.5) : this.boostStat(bestValue, 5325, 4096);
+		}
+		return null;
+	}
 	override render() {
 		const { editor, set } = this.props;
 		const narrow = editor.narrowStats;
@@ -4079,6 +4115,15 @@ class StatForm extends preact.Component<{
 			statID, statNames[statID], editor.getStat(statID, set, ivs[statID]),
 		] as const);
 
+		const itemID = toID(set.item);
+		const abilityID = toID(set.ability);
+		const showItemBoost = editor.gen >= 3 &&
+			(itemID === 'choiceband' || itemID === 'choicespecs' || itemID === 'choicescarf' || itemID === 'boosterenergy');
+		const statValues: { [statID in StatName]?: number } = {};
+		if (showItemBoost) {
+			for (const [statID, , stat] of stats) statValues[statID] = stat;
+		}
+
 		let remaining = null;
 		const maxEVs = this.maxEVs();
 		if (maxEVs < 6 * 252) {
@@ -4106,6 +4151,7 @@ class StatForm extends preact.Component<{
 						<th>{/* EV slider */}</th>
 						{!editor.usesStatPoints && <th>{useIVs ? 'IVs' : 'DVs'}</th>}
 						<th>{/* Final stat */}</th>
+						{showItemBoost && <th>w/ {Dex.items.get(set.item!).name}</th>}
 					</tr>
 					{stats.map(([statID, statName, stat]) => <tr>
 						<th style="text-align:right;font-weight:normal">{statName}</th>
@@ -4128,12 +4174,18 @@ class StatForm extends preact.Component<{
 							onChange={this.changeIV} onKeyDown={this.keyDownStatInput}
 						/></td>}
 						<td style="text-align:right"><strong>{stat}</strong></td>
+						{showItemBoost && <td style="text-align:right">
+							{(() => {
+								const boosted = StatForm.getItemBoost(itemID, abilityID, statID, statValues);
+								return boosted !== null ? <strong>{boosted}</strong> : null;
+							})()}
+						</td>}
 					</tr>)}
 					<tr>
 						<td colSpan={2}></td>
 						<td class="setstatbar" style="text-align:right">{remaining !== null ? 'Remaining:' : <>&nbsp;</>}</td>
 						<td style="text-align:center">{remaining && remaining < 0 ? <b class="message-error">{remaining}</b> : remaining}</td>
-						<td colSpan={3} style="text-align:right">{this.renderIVMenu()}</td>
+						<td colSpan={showItemBoost ? 4 : 3} style="text-align:right">{this.renderIVMenu()}</td>
 					</tr>
 				</table>
 				{editor.gen >= 3 && <p>
